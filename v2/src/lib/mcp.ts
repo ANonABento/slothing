@@ -55,8 +55,14 @@ export function buildServer(): McpServer {
 
   server.registerTool(
     "get_profile",
-    { description: "The user's profile: contact, summary, experience, projects, education, skills. Every resume is built only from this.", annotations: READ },
-    () => run(() => db.getProfile()),
+    {
+      description:
+        "The user's profile: contact, summary, experience, projects, education, skills. Every resume is built only from a profile. " +
+        "The user may keep several (say ML and SWE): pass a job id to get the one that job tailors from; without it, the first profile.",
+      inputSchema: z.object({ job: z.string().optional() }),
+      annotations: READ,
+    },
+    ({ job }) => run(() => (job ? db.jobProfile(needJob(job)) : db.getProfile())),
   );
 
   server.registerTool(
@@ -146,7 +152,7 @@ export function buildServer(): McpServer {
     ({ id, resume, agent }) =>
       run(async () => {
         // Agents often leave out what they didn't change: no projects or extras, and every degree.
-        const educationIds = resume.educationIds ?? db.getProfile().education.map((e) => e.id);
+        const educationIds = resume.educationIds ?? db.jobProfile(needJob(id)).education.map((e) => e.id);
         const doc = TailoredResume.parse({ ...resume, educationIds });
         return { warnings: await tailorJob(needJob(id).id, true, { doc, by: agent || "Your agent" }) };
       }),

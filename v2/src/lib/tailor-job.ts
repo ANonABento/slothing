@@ -13,7 +13,7 @@ import type { CoverLetter, DocMeta, TailoredResume, Warning } from "./types";
 export async function tailorJob(jobId: string, useAI: boolean, draft?: { doc: TailoredResume; by: string }) {
   const job = db.getJob(jobId);
   if (!job) throw new Error("Job not found");
-  const profile = db.getProfile();
+  const profile = db.jobProfile(job);
   if (!profile.experience.length && !profile.projects.length) throw new Error("Your profile is empty — add your experience on the Profile page first.");
   if (!job.description.trim()) throw new Error("This job has no description yet. Add it on the job page first.");
   const { tailoring, resume: layout } = db.getSettings();
@@ -34,7 +34,7 @@ export async function writeLetter(jobId: string) {
   const job = db.getJob(jobId);
   if (!job) throw new Error("Job not found");
   const settings = db.getSettings();
-  const { doc, warnings } = await writeCoverLetter(db.getProfile(), job, settings.tailoring, settings.letter);
+  const { doc, warnings } = await writeCoverLetter(db.jobProfile(job), job, settings.tailoring, settings.letter);
   const llm = llmInfo();
   db.saveDoc(jobId, "cover_letter", doc, warnings, { source: "ai", provider: llm?.provider, model: llm?.model });
 }
@@ -43,7 +43,7 @@ export async function writeLetter(jobId: string) {
 export function saveAgentLetter(jobId: string, letter: CoverLetter, by: string): Warning[] {
   const job = db.getJob(jobId);
   if (!job) throw new Error("Job not found");
-  const warnings = letterWarnings(db.getProfile(), letter, job, db.getSettings().letter.length);
+  const warnings = letterWarnings(db.jobProfile(job), letter, job, db.getSettings().letter.length);
   db.saveDoc(jobId, "cover_letter", letter, warnings, { source: "ai", provider: by });
   return warnings;
 }

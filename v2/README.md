@@ -4,7 +4,8 @@
 
 A deliberately small rebuild of Slothing. One loop, done well:
 
-1. **Profile**: import your resume once and edit it as structured entries.
+1. **Profile**: import your resume once and edit it as structured entries. Keep more than one (say ML and SWE)
+   if you aim at different kinds of roles: each job picks the profile it's tailored from.
 2. **Jobs**: paste a job description and track its status.
 3. **Tailor**: with AI, or without it by relevance scoring. Either way the result is fitted to your page
    length on the real layout and never adds to your profile (see *Grounding* below).
@@ -56,7 +57,7 @@ Extension page has the command (it carries the extension's key), e.g.
 claude mcp add --transport http slothing http://localhost:3000/api/mcp --header "Authorization: Bearer <key>"
 ```
 
-Tools: `get_profile`, `list_jobs`, `get_job`, `add_job`, `set_status`, `tailor_resume`, `write_letter`, and
+Tools: `get_profile` (a job's profile, given its id), `list_jobs`, `get_job`, `add_job`, `set_status`, `tailor_resume`, `write_letter`, and
 `save_resume` / `save_letter` for drafts the agent writes with its own model. Those go through the same
 fitter and grounding as everything else. No tool deletes or submits.
 
@@ -88,7 +89,7 @@ Warnings are shown above the editor and stored with the document.
 
 ```
 src/lib/types.ts     Zod schemas: Profile, TailoredResume, CoverLetter
-src/lib/db.ts        better-sqlite3: profile, settings, jobs, documents (+ versions), answers, kv
+src/lib/db.ts        better-sqlite3: profiles, settings, jobs, documents (+ versions), answers, kv
 src/lib/llm.ts       Anthropic / OpenAI-compatible JSON client; provider + model from Settings, keys from env
 src/lib/import.ts    PDF/DOCX/text → Profile
 src/lib/tailor.ts    grounded AI tailoring + cover letter

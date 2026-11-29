@@ -35,11 +35,6 @@ function open() {
   db.pragma("busy_timeout = 5000");
   db.pragma("journal_mode = WAL");
   db.exec(`
-    CREATE TABLE IF NOT EXISTS profile (
-      id INTEGER PRIMARY KEY CHECK (id = 1),
-      data TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
     CREATE TABLE IF NOT EXISTS settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       data TEXT NOT NULL,
@@ -119,6 +114,25 @@ function createVersions(db: Database.Database) {
 }
 
 /**
+ * Named profiles. The first one starts as the single profile from before profiles existed (the old
+ * one-row `profile` table, left in place so nothing is lost), or empty on a new database.
+ */
+function createProfiles(db: Database.Database) {
+  db.exec(`CREATE TABLE IF NOT EXISTS profiles (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    data TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`);
+  if (db.prepare("SELECT 1 FROM profiles LIMIT 1").get()) return;
+  const hasOld = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'profile'").get();
+  const old = hasOld ? (db.prepare("SELECT data, updated_at FROM profile WHERE id = 1").get() as { data: string; updated_at: string } | undefined) : undefined;
+  const t = new Date().toISOString();
+  db.prepare("INSERT INTO profiles (id, name, data, created_at, updated_at) VALUES ('main', 'Main', ?, ?, ?)").run(old?.data ?? "{}", t, old?.updated_at ?? t);
+}
+
+/**
  * Columns added after a table first shipped. CREATE TABLE above has them for new databases; this adds them to old ones.
  * One write-locked transaction, so two processes opening the same database (parallel test files, a second dev
  * server) can't both see a column missing and both add it.
@@ -144,6 +158,8 @@ function addColumns(db: Database.Database) {
   }
   createVersions(db);
   createAnswers(db);
+  createProfiles(db);
+  if (jobCols.length && !jobCols.includes("profile_id")) db.exec("ALTER TABLE jobs ADD COLUMN profile_id TEXT");
   if (jobCols.length && !cols("job_events").length) {
     db.exec(`CREATE TABLE job_events (
       id INTEGER PRIMARY KEY,
@@ -166,18 +182,68 @@ migrate(db);
 
 const now = () => new Date().toISOString();
 
-/* ─── Profile ─── */
+/* ─── Profiles ───
+ * Named profiles (say ML, SWE, Game dev), each a full Profile. A job tailors from its own profile
+ * (jobs.profile_id); a job without one, or whose profile is gone, uses the first profile.
+ */
 
-export function getProfile(): Profile {
-  const row = db.prepare("SELECT data FROM profile WHERE id = 1").get() as { data: string } | undefined;
-  return Profile.parse(row ? JSON.parse(row.data) : {});
+export interface ProfileInfo {
+  id: string;
+  name: string;
+  updatedAt: string;
 }
 
-export function saveProfile(profile: Profile) {
-  const data = JSON.stringify(Profile.parse(profile));
-  db.prepare(
-    "INSERT INTO profile (id, data, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
-  ).run(data, now());
+export function listProfiles(): ProfileInfo[] {
+  return (db.prepare("SELECT id, name, updated_at FROM profiles ORDER BY created_at, rowid").all() as { id: string; name: string; updated_at: string }[]).map(
+    (r) => ({ id: r.id, name: r.name, updatedAt: r.updated_at }),
+  );
+}
+
+/** The id of that profile if it exists, else the first one (there is always at least one). */
+export function profileId(id?: string | null): string {
+  const all = listProfiles();
+  return all.find((p) => p.id === id)?.id ?? all[0].id;
+}
+
+export function getProfile(id?: string | null): Profile {
+  const row = db.prepare("SELECT data FROM profiles WHERE id = ?").get(profileId(id)) as { data: string };
+  return Profile.parse(JSON.parse(row.data));
+}
+
+/** The profile a job tailors from. */
+export const jobProfile = (job: Pick<Job, "profileId">) => getProfile(job.profileId);
+
+export function saveProfile(profile: Profile, id?: string | null) {
+  db.prepare("UPDATE profiles SET data = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(Profile.parse(profile)), now(), profileId(id));
+}
+
+export function createProfile(name: string, profile: Profile = Profile.parse({})): string {
+  const id = newId("prof");
+  const t = now();
+  db.prepare("INSERT INTO profiles (id, name, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)").run(id, name.trim() || "Untitled", JSON.stringify(Profile.parse(profile)), t, t);
+  return id;
+}
+
+export function renameProfile(id: string, name: string) {
+  if (!name.trim()) throw new Error("Give the profile a name.");
+  db.prepare("UPDATE profiles SET name = ?, updated_at = ? WHERE id = ?").run(name.trim(), now(), id);
+}
+
+/** Refused for the last profile, and for one a job uses: its tailored resume points at that profile's entries. */
+export function deleteProfile(id: string) {
+  if (listProfiles().length <= 1) throw new Error("You need at least one profile.");
+  const used = (db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE profile_id = ?").get(id) as { n: number }).n;
+  if (used) throw new Error(`${used} job${used === 1 ? " uses" : "s use"} this profile. Move ${used === 1 ? "it" : "them"} to another profile first.`);
+  db.prepare("DELETE FROM profiles WHERE id = ?").run(id);
+}
+
+export function clearJobProfile(jobId: string) {
+  db.prepare("UPDATE jobs SET profile_id = NULL WHERE id = ?").run(jobId);
+}
+
+export function setJobProfile(jobId: string, id: string) {
+  if (profileId(id) !== id) throw new Error("That profile doesn't exist.");
+  db.prepare("UPDATE jobs SET profile_id = ?, updated_at = ? WHERE id = ?").run(id, now(), jobId);
 }
 
 /* ─── Settings ─── */
@@ -196,7 +262,8 @@ export function saveSettings(settings: Settings) {
 
 /* ─── Jobs ─── */
 
-type JobRow = Omit<Job, "createdAt" | "updatedAt" | "lastSeenAt" | "followUpAt" | "appliedAt"> & {
+type JobRow = Omit<Job, "createdAt" | "updatedAt" | "lastSeenAt" | "followUpAt" | "appliedAt" | "profileId"> & {
+  profile_id?: string | null;
   created_at: string;
   updated_at: string;
   last_seen_at: string | null;
@@ -205,8 +272,9 @@ type JobRow = Omit<Job, "createdAt" | "updatedAt" | "lastSeenAt" | "followUpAt" 
   visit_started_at?: string | null;
   prev_visit_at?: string | null;
 };
-const toJob = ({ created_at, updated_at, last_seen_at, follow_up_at, applied_at, visit_started_at: _v, prev_visit_at: _p, ...r }: JobRow): Job => ({
+const toJob = ({ created_at, updated_at, last_seen_at, follow_up_at, applied_at, profile_id, visit_started_at: _v, prev_visit_at: _p, ...r }: JobRow): Job => ({
   ...r,
+  profileId: profile_id ?? null,
   lastSeenAt: last_seen_at ?? null,
   followUpAt: follow_up_at ?? null,
   appliedAt: applied_at ?? null,
