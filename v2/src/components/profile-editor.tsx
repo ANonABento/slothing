@@ -237,6 +237,8 @@ export function ProfileEditor({ id, name: initialName, profiles, initial }: { id
             <Dropdown
               label="Profile"
               size="sm"
+              align="end"
+              className="w-40"
               value={id}
               onChange={switchTo}
               options={[...profiles.map((x) => ({ value: x.id, label: x.name })), { value: "new", label: <span className="inline-flex items-center gap-1"><Plus className="h-3.5 w-3.5" />New profile</span>, text: "New profile" }]}
