@@ -2,11 +2,15 @@
 
 import { safe } from "@/lib/safe";
 import { settingsHref } from "@/lib/settings-sections";
-import { Check, FileUp, Plus, Sparkles, UserRound } from "lucide-react";
+import { Check, FileUp, Plus, Sparkles, Trash2, UserRound } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 
-import { importResumeAction, saveProfileAction } from "@/app/actions";
+import { createProfileAction, deleteProfileAction, importResumeAction, saveProfileAction } from "@/app/actions";
+import type { ProfileInfo } from "@/lib/db";
 import type { Bullet, ContactLink, ExtraEntry, ExtraSection, Profile } from "@/lib/types";
+import { useConfirm } from "./confirm";
+import { Dropdown } from "./dropdown";
 import { ListEditor, itemActions, type ItemControls } from "./list-editor";
 import { RankBadge, RankNote, rankActions } from "./rank-toggle";
 import { RowMenu } from "./row-menu";
@@ -115,7 +119,7 @@ function Field({ label, value, onChange, placeholder }: { label: string; value: 
   );
 }
 
-function ImportPanel({ hasData, onImported }: { hasData: boolean; onImported: (p: Profile) => void }) {
+function ImportPanel({ profileId, hasData, onImported }: { profileId: string; hasData: boolean; onImported: (p: Profile) => void }) {
   const [open, setOpen] = useState(!hasData);
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
@@ -156,6 +160,7 @@ function ImportPanel({ hasData, onImported }: { hasData: boolean; onImported: (p
         }}
         className="space-y-3"
       >
+        <input type="hidden" name="profile" value={profileId} />
         <input type="file" name="file" aria-label="Resume file" onChange={(e) => e.currentTarget.files?.length && formRef.current?.requestSubmit()} accept=".pdf,.docx,.txt,.md" className="block text-sm text-ink-2 file:mr-3 file:h-9 file:rounded-control file:border file:border-ink file:bg-transparent file:px-3 file:text-sm file:font-medium file:text-ink" />
         <Textarea name="text" rows={4} className="max-h-[40vh]" value={text} onChange={(e) => setText(e.target.value)} aria-label="Resume text" placeholder="…or paste resume text here" />
         {error && <p className="text-sm text-warn">{error}</p>}
@@ -168,13 +173,17 @@ function ImportPanel({ hasData, onImported }: { hasData: boolean; onImported: (p
   );
 }
 
-export function ProfileEditor({ initial }: { initial: Profile }) {
+export function ProfileEditor({ id, name: initialName, profiles, initial }: { id: string; name: string; profiles: ProfileInfo[]; initial: Profile }) {
+  const router = useRouter();
+  const { confirm, dialog } = useConfirm();
   const [p, setP] = useState<Profile>(initial);
   const [saved, setSaved] = useState<Profile>(initial);
+  const [name, setName] = useState(initialName);
+  const [savedName, setSavedName] = useState(initialName);
   const [version, setVersion] = useState(0);
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
-  const dirty = JSON.stringify(p) !== JSON.stringify(saved);
+  const dirty = JSON.stringify(p) !== JSON.stringify(saved) || name.trim() !== savedName;
   const hasData = Boolean(saved.contact.name || saved.experience.length);
   // Unsaved changes (an import, or edits) are previewed as you go, a moment after you stop typing.
   const [draft, setDraft] = useState<string | undefined>();
@@ -191,12 +200,31 @@ export function ProfileEditor({ initial }: { initial: Profile }) {
   const save = () =>
     start(async () => {
       setError("");
-      const res = await safe(() => saveProfileAction(p));
+      const res = await safe(() => saveProfileAction(id, name, p));
       if (res.ok) {
         setSaved(p);
+        setSavedName(name.trim());
         setVersion((v) => v + 1);
+        router.refresh();
       } else setError(res.error);
     });
+
+  // Another profile, or a new one. Unsaved edits to this one are lost, so ask first.
+  const switchTo = async (to: string) => {
+    if (to === id) return;
+    if (dirty && !(await confirm({ title: "Discard your edits?", body: `“${savedName}” has unsaved changes.`, confirmLabel: "Discard" }))) return;
+    if (to !== "new") return router.push(`/profile?id=${to}`);
+    const res = await safe(() => createProfileAction(`Profile ${profiles.length + 1}`));
+    if (res.ok && res.data) router.push(`/profile?id=${res.data.id}`);
+    else if (!res.ok) setError(res.error);
+  };
+
+  const remove = async () => {
+    if (!(await confirm({ title: `Delete “${savedName}”?`, body: "This profile and everything in it will be deleted. Your other profiles and your jobs stay.", confirmLabel: "Delete", destructive: true }))) return;
+    const res = await safe(() => deleteProfileAction(id));
+    if (res.ok) router.push("/profile");
+    else setError(res.error);
+  };
 
   return (
     <>
@@ -206,6 +234,15 @@ export function ProfileEditor({ initial }: { initial: Profile }) {
         description="Everything you've done, written once. Tailored resumes only pick and rephrase from here. They never add to it."
         actions={
           <>
+            <Dropdown
+              label="Profile"
+              size="sm"
+              align="end"
+              className="w-40"
+              value={id}
+              onChange={switchTo}
+              options={[...profiles.map((x) => ({ value: x.id, label: x.name })), { value: "new", label: <span className="inline-flex items-center gap-1"><Plus className="h-3.5 w-3.5" />New profile</span>, text: "New profile" }]}
+            />
             {dirty ? <span className="text-xs text-ink-3">Unsaved changes</span> : hasData && <span className="inline-flex items-center gap-1 text-xs text-ok"><Check className="h-3.5 w-3.5" />Saved</span>}
             <Button variant="primary" onClick={save} disabled={pending || !dirty}>{pending ? "Saving…" : "Save profile"}</Button>
           </>
@@ -216,7 +253,19 @@ export function ProfileEditor({ initial }: { initial: Profile }) {
       <div className="min-w-0 space-y-4">
         {error && <p className="text-sm text-warn">{error}</p>}
 
-        <ImportPanel hasData={hasData} onImported={setP} />
+        <Card className="p-5">
+          <div className="flex items-end gap-2">
+            <FieldShell label="Profile name" className="flex-1">
+              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="ML, SWE, Game dev…" maxLength={80} />
+            </FieldShell>
+            {profiles.length > 1 && (
+              <Button variant="ghost" onClick={remove} disabled={pending} aria-label="Delete this profile"><Trash2 className="h-4 w-4" />Delete</Button>
+            )}
+          </div>
+          <p className="mt-2 text-xs text-ink-3">Keep one profile per kind of role. Each job picks the profile it&apos;s tailored from.</p>
+        </Card>
+
+        <ImportPanel profileId={id} hasData={hasData} onImported={setP} />
 
         <Section title="Contact">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -400,19 +449,20 @@ export function ProfileEditor({ initial }: { initial: Profile }) {
             ))}
           </div>
         </Section>
-        <SaveBar dirty={dirty} pending={pending} onSave={save} onDiscard={() => setP(saved)} label="Save profile" />
+        <SaveBar dirty={dirty} pending={pending} onSave={save} onDiscard={() => (setP(saved), setName(savedName))} label="Save profile" />
       </div>
 
       <PreviewPane>
         <Eyebrow className="mb-2">{draft ? "Unsaved · save to keep it" : "Base resume · everything except hidden"}</Eyebrow>
         {hasData || draft ? (
-          <PdfPreview query="kind=resume" version={version} draft={draft} settings={{ href: settingsHref("layout", "/profile"), label: "Design" }} />
+          <PdfPreview query={`kind=resume&profile=${id}`} version={version} draft={draft} settings={{ href: settingsHref("layout", "/profile"), label: "Design" }} />
         ) : (
           <PreviewEmpty>Import or fill in your profile and a preview appears here.</PreviewEmpty>
         )}
       </PreviewPane>
     </div>
       </PageBody>
+      {dialog}
     </>
   );
 }

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-import { getDoc, getJob, getProfile, getSettings, getVersion } from "@/lib/db";
+import { getDoc, getJob, getProfile, getSettings, getVersion, jobProfile } from "@/lib/db";
 import { renderPdf, renderSource, type RenderInput } from "@/lib/render";
 import { profileAsTailored, resolveLetter, resolveResume } from "@/lib/resolve";
 import { Profile, Settings } from "@/lib/types";
@@ -8,14 +8,18 @@ import { Profile, Settings } from "@/lib/types";
 export const runtime = "nodejs";
 
 /**
- * GET /api/pdf?kind=resume|letter[&job=ID][&ver=ID][&download=1][&source=1][&layout=JSON]
+ * GET /api/pdf?kind=resume|letter[&job=ID][&profile=ID][&ver=ID][&download=1][&source=1][&layout=JSON]
  * `ver` renders a saved version of the job's document instead of the current one.
  * Without `job`, renders the untailored profile as a resume. `layout` previews unsaved resume
  * settings (Settings → Resume design); without it, the saved ones are used.
  */
 export async function GET(req: NextRequest) {
   const q = req.nextUrl.searchParams;
-  const profile = getProfile();
+  const jobId = q.get("job");
+  const job = jobId ? getJob(jobId) : null;
+  if (jobId && !job) return NextResponse.json({ error: "job not found" }, { status: 404 });
+  // A job's documents use its profile; without a job, the profile named by `profile` (else the first).
+  const profile = job ? jobProfile(job) : getProfile(q.get("profile"));
   let layout = getSettings().resume;
   const draft = q.get("layout");
   if (draft) {
@@ -26,26 +30,23 @@ export async function GET(req: NextRequest) {
     if (!parsed?.success) return NextResponse.json({ error: "bad layout" }, { status: 400 });
     layout = parsed.data;
   }
-  const jobId = q.get("job");
   const kind = q.get("kind") === "letter" ? "letter" : "resume";
   let input: RenderInput;
   // "Dana Smith, RN" → "Dana_Smith": credentials after a comma don't belong in a file name a recruiter sees.
   let filename = `${profile.contact.name.split(",")[0].trim() || "resume"}`.replace(/\s+/g, "_");
 
-  if (!jobId) {
+  if (!job) {
     input = { kind: "resume", data: resolveResume(profile, profileAsTailored(profile), layout) };
   } else {
-    const job = getJob(jobId);
-    if (!job) return NextResponse.json({ error: "job not found" }, { status: 404 });
     filename += `_${job.company || "job"}`.replace(/\s+/g, "_");
     if (kind === "resume") {
       const ver = q.get("ver");
-      const doc = ver ? getVersion(jobId, "resume", ver) : getDoc(jobId, "resume");
+      const doc = ver ? getVersion(job.id, "resume", ver) : getDoc(job.id, "resume");
       if (!doc) return NextResponse.json({ error: "no resume yet" }, { status: 404 });
       input = { kind, data: resolveResume(profile, doc.data, layout) };
     } else {
       const ver = q.get("ver");
-      const doc = ver ? getVersion(jobId, "cover_letter", ver) : getDoc(jobId, "cover_letter");
+      const doc = ver ? getVersion(job.id, "cover_letter", ver) : getDoc(job.id, "cover_letter");
       if (!doc) return NextResponse.json({ error: "no cover letter yet" }, { status: 404 });
       input = { kind, data: resolveLetter(profile, job, doc.data, layout) };
       filename += "_cover_letter";

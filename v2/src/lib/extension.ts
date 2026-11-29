@@ -86,7 +86,7 @@ export function summary(j: Job): JobSummary {
     status: j.status,
     resume: Boolean(resume),
     letter: Boolean(letter),
-    fit: fitOf(db.getProfile(), j),
+    fit: fitOf(db.jobProfile(j), j),
     warnings: { resume: resume?.warnings ?? [], letter: letter?.warnings ?? [] },
     described: Boolean(j.description.trim()),
     lastSeenAt: j.lastSeenAt,
@@ -118,9 +118,10 @@ const Status = z.object({ url: z.string().default(""), jobId: z.string().optiona
 
 export function status(input: unknown) {
   const { url, jobId } = Status.parse(input);
-  const profile = db.getProfile();
-  const { appearance } = db.getSettings();
   const job = (url ? jobForUrl(url) : null) ?? (jobId ? db.getJob(jobId) : null);
+  // The job's profile on its posting or form; your first profile elsewhere.
+  const profile = job ? db.jobProfile(job) : db.getProfile();
+  const { appearance } = db.getSettings();
   return {
     profile: { name: profile.contact.name.split(",")[0].trim(), ready: Boolean(profile.contact.name || profile.experience.length) },
     job: job ? summary(job) : null,
@@ -238,16 +239,17 @@ const FillInput = z.object({ jobId: z.string().optional(), fields: z.array(FormF
 export function fill(input: unknown): { fills: Fill[]; skipped: Skip[] } {
   const { jobId, fields } = FillInput.parse(input);
   const job = jobId ? db.getJob(jobId) : null;
+  const profile = job ? db.jobProfile(job) : db.getProfile();
   const letter = job ? db.getDoc(job.id, "cover_letter") : null;
   // A form's cover-letter text box gets the letter as text: greeting, paragraphs, closing and your name.
   const letterText = letter
-    ? [letter.data.greeting, ...letter.data.paragraphs.filter((p) => p.trim()), `${letter.data.closing}\n${db.getProfile().contact.name.split(",")[0].trim()}`].join("\n\n")
+    ? [letter.data.greeting, ...letter.data.paragraphs.filter((p) => p.trim()), `${letter.data.closing}\n${profile.contact.name.split(",")[0].trim()}`].join("\n\n")
     : "";
   const docs = { resume: Boolean(job && db.getDoc(job.id, "resume")), letter: Boolean(letter), letterText };
   // Companies of your other jobs, for answers written for one of them ("…at Lakeside…").
   const mine = job?.company.trim().toLowerCase();
   const others = [...new Set(db.listJobs().map((j) => j.company.trim()).filter((c) => c && c.toLowerCase() !== mine))];
-  const plan = planFill(fields, db.getProfile(), db.listAnswers(), docs, others);
+  const plan = planFill(fields, profile, db.listAnswers(), docs, others);
   const used = [...new Set(plan.fills.flatMap((f) => (f.source === "bank" ? [f.answerId] : [])))];
   if (used.length) db.markAnswersUsed(used);
   return plan;
@@ -262,7 +264,7 @@ export async function draft(input: unknown): Promise<{ drafts: DraftAnswer[] }> 
   const { jobId, questions } = DraftInput.parse(input);
   const job = jobId ? db.getJob(jobId) : null;
   const examples = db.listAnswers().filter((a) => a.answer.trim().length > 40);
-  const drafts = await draftAnswers(db.getProfile(), questions, { job: job ?? undefined, examples }, db.getSettings().tailoring);
+  const drafts = await draftAnswers(job ? db.jobProfile(job) : db.getProfile(), questions, { job: job ?? undefined, examples }, db.getSettings().tailoring);
   return { drafts };
 }
 

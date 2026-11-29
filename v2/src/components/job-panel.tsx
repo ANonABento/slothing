@@ -4,7 +4,8 @@ import { safe } from "@/lib/safe";
 import { ChevronDown, Trash2 } from "lucide-react";
 import { useState, useTransition } from "react";
 
-import { deleteJobAction, updateJobAction } from "@/app/actions";
+import { deleteJobAction, setJobProfileAction, updateJobAction } from "@/app/actions";
+import type { ProfileInfo } from "@/lib/db";
 import { JOB_STATUSES, type Job, type JobStatus } from "@/lib/types";
 import { useConfirm } from "./confirm";
 import { Dropdown } from "./dropdown";
@@ -34,6 +35,33 @@ export function StatusSelect({ job }: { job: Job }) {
     <div className="flex items-center gap-2">
       <Eyebrow className="hidden sm:block">Status</Eyebrow>
       <Dropdown label="Job status" value={status} onChange={change} options={STATUS_OPTIONS} disabled={pending} align="end" className="w-40" />
+      {error && <span className="text-xs text-warn">{error}</span>}
+    </div>
+  );
+}
+
+/** Which profile this job tailors from. Changing it rebuilds a tailored resume from the new profile. */
+export function ProfileSelect({ job, profiles, current }: { job: Job; profiles: ProfileInfo[]; current: string }) {
+  const [value, setValue] = useState(current);
+  const [error, setError] = useState("");
+  const [pending, start] = useTransition();
+  const change = (next: string) => {
+    if (next === value) return;
+    const prev = value;
+    setValue(next);
+    setError("");
+    start(async () => {
+      const res = await safe(() => setJobProfileAction(job.id, next));
+      if (!res.ok) {
+        setValue(prev);
+        setError(res.error);
+      }
+    });
+  };
+  return (
+    <div className="flex items-center gap-2">
+      <Eyebrow className="hidden sm:block">Profile</Eyebrow>
+      <Dropdown label="Profile this job tailors from" value={value} onChange={change} options={profiles.map((p) => ({ value: p.id, label: p.name }))} disabled={pending} align="end" className="w-36" />
       {error && <span className="text-xs text-warn">{error}</span>}
     </div>
   );

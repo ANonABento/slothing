@@ -141,6 +141,8 @@ export interface Job {
   appliedAt: string | null;
   /** When an applied job is due a follow-up; null when there's nothing to follow up. */
   followUpAt: string | null;
+  /** The profile this job tailors from; null: the first profile. */
+  profileId: string | null;
   createdAt: string;
   updatedAt: string;
 }

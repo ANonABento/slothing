@@ -22,10 +22,59 @@ const fail = (err: unknown): { ok: false; error: string } => {
 
 /* ─── Profile ─── */
 
-export async function saveProfileAction(profile: Profile): Promise<Result> {
+export async function saveProfileAction(id: string, name: string, profile: Profile): Promise<Result> {
   try {
-    db.saveProfile(Profile.parse(profile));
-    revalidatePath("/profile");
+    const pid = db.profileId(z.string().parse(id));
+    db.saveProfile(Profile.parse(profile), pid);
+    db.renameProfile(pid, z.string().max(80).parse(name));
+    revalidatePath("/", "layout");
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** A new, empty profile (say one for ML roles and one for SWE), to import or write into. Returns its id. */
+export async function createProfileAction(name: string): Promise<Result<{ id: string }>> {
+  try {
+    const id = db.createProfile(z.string().max(80).parse(name));
+    revalidatePath("/", "layout");
+    return { ok: true, data: { id } };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function deleteProfileAction(id: string): Promise<Result> {
+  try {
+    db.deleteProfile(z.string().parse(id));
+    revalidatePath("/", "layout");
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/**
+ * Tailor this job from another profile. A tailored resume points at its profile's entries, so it's rebuilt
+ * from the new one (without AI); the old one stays in the resume's history. If that fails, nothing changes.
+ */
+export async function setJobProfileAction(jobId: string, id: string): Promise<Result> {
+  try {
+    const job = requireJob(jobId);
+    const pid = z.string().parse(id);
+    if (pid === db.profileId(job.profileId)) return { ok: true };
+    db.setJobProfile(job.id, pid);
+    if (db.getDoc(job.id, "resume")) {
+      try {
+        await tailorJob(job.id, false);
+      } catch (e) {
+        if (job.profileId) db.setJobProfile(job.id, job.profileId);
+        else db.clearJobProfile(job.id);
+        throw e;
+      }
+    }
+    revalidatePath(`/jobs/${job.id}`);
     return { ok: true };
   } catch (e) {
     return fail(e);
@@ -40,7 +89,7 @@ export async function importResumeAction(form: FormData): Promise<Result<Profile
     const text = file instanceof File && file.size ? await extractText(file) : pasted;
     if (!text.trim()) return { ok: false, error: "Nothing to import — choose a file or paste text." };
     // Match against the saved profile so existing tailored resumes keep pointing at the same entries.
-    return { ok: true, data: reuseIds(db.getProfile(), await parseResumeText(text)) };
+    return { ok: true, data: reuseIds(db.getProfile(String(form.get("profile") ?? "")), await parseResumeText(text)) };
   } catch (e) {
     return fail(e);
   }
@@ -180,7 +229,8 @@ export async function tailorResumeAction(jobId: string, useAI: boolean): Promise
 export async function saveResumeAction(jobId: string, data: TailoredResume): Promise<Result<Warning[]>> {
   try {
     // Hand edits are re-checked against the profile too.
-    const { doc, warnings } = groundResume(db.getProfile(), TailoredResume.parse(data), requireJob(jobId));
+    const job = requireJob(jobId);
+    const { doc, warnings } = groundResume(db.jobProfile(job), TailoredResume.parse(data), job);
     db.saveDoc(jobId, "resume", doc, warnings, db.editedMeta(jobId, "resume"));
     revalidatePath(`/jobs/${jobId}`);
     return { ok: true, data: warnings };
@@ -194,7 +244,7 @@ export async function rewordBulletAction(jobId: string, bullet: { text: string; 
   try {
     const job = requireJob(jobId);
     const b = TailoredBullet.parse(bullet);
-    const alternatives = await rewordBullet(db.getProfile(), job, b, String(hint ?? ""), db.getSettings().tailoring);
+    const alternatives = await rewordBullet(db.jobProfile(job), job, b, String(hint ?? ""), db.getSettings().tailoring);
     if (!alternatives.length) return { ok: false, error: "The model didn't come up with anything different. Try a hint, or try again." };
     return { ok: true, data: alternatives };
   } catch (e) {
@@ -216,7 +266,8 @@ export async function writeLetterAction(jobId: string): Promise<Result> {
 export async function saveLetterAction(jobId: string, data: CoverLetter): Promise<Result> {
   try {
     const letter = CoverLetter.parse(data);
-    const warnings = letterWarnings(db.getProfile(), letter, db.getJob(jobId) ?? undefined, db.getSettings().letter.length);
+    const job = requireJob(jobId);
+    const warnings = letterWarnings(db.jobProfile(job), letter, job, db.getSettings().letter.length);
     db.saveDoc(jobId, "cover_letter", letter, warnings, db.editedMeta(jobId, "cover_letter"));
     revalidatePath(`/jobs/${jobId}`);
     return { ok: true };
@@ -235,7 +286,7 @@ export async function restoreVersionAction(jobId: string, kind: DocKind, version
     if (kind !== "resume" && kind !== "cover_letter") return { ok: false, error: "Unknown document." };
     const v = db.getVersion(jobId, kind, versionId);
     if (!v) return { ok: false, error: "That version is no longer in the history." };
-    const profile = db.getProfile();
+    const profile = db.jobProfile(job);
     if (kind === "resume") {
       const { doc, warnings } = groundResume(profile, TailoredResume.parse(v.data), job);
       db.saveDoc(jobId, "resume", doc, warnings, v.meta);

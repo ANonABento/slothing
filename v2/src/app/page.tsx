@@ -7,7 +7,7 @@ import { InsightsStrip } from "@/components/insights-strip";
 import { PageBody, PageHeader } from "@/components/page-header";
 import { Card, EmptyState, Eyebrow, FitChip, StatusPill, cx } from "@/components/ui";
 import { SegmentedLinks } from "@/components/segmented-links";
-import { dueFollowUps, getProfile, listApplicationDates, listEvents, listJobs } from "@/lib/db";
+import { dueFollowUps, getProfile, listApplicationDates, listEvents, listJobs, listProfiles } from "@/lib/db";
 import { ago } from "@/lib/format";
 import { fitOf, type Fit } from "@/lib/gap";
 import { countInsights } from "@/lib/insights";
@@ -36,8 +36,11 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
   // Seen: postings you opened, most recent first, so it reads like browser history.
   const shown = jobs.filter((j) => inView(j, view));
   const profile = getProfile();
+  // Each job's fit is against the profile it tailors from (else the first), read once per profile.
+  const profiles = new Map(listProfiles().map((p) => [p.id, getProfile(p.id)]));
+  const profileOf = (j: { profileId: string | null }) => (j.profileId && profiles.get(j.profileId)) || profile;
   // Computed, not stored, so it follows your profile. Closed jobs don't need one.
-  const fits = new Map<string, Fit | null>(shown.filter((j) => !isClosed(j)).map((j) => [j.id, fitOf(profile, j)]));
+  const fits = new Map<string, Fit | null>(shown.filter((j) => !isClosed(j)).map((j) => [j.id, fitOf(profileOf(j), j)]));
   const byFit = view === "seen" && sort === "fit";
   const score = (id: string) => {
     const f = fits.get(id);
@@ -45,7 +48,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
   };
   if (byFit) shown.sort((a, b) => score(b.id) - score(a.id));
   else if (view === "seen") shown.sort((a, b) => (b.lastSeenAt ?? b.createdAt).localeCompare(a.lastSeenAt ?? a.createdAt));
-  const profileEmpty = !profile.experience.length && !profile.projects.length;
+  const profileEmpty = [...profiles.values()].every((p) => !p.experience.length && !p.projects.length);
   const counts = JOB_STATUSES.map((s) => [s, jobs.filter((j) => j.status === s).length] as const).filter(([, n]) => n);
 
   return (

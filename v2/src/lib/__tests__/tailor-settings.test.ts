@@ -19,6 +19,7 @@ const job: Job = {
   status: "saved",
   notes: "",
   lastSeenAt: null, appliedAt: null, followUpAt: null,
+  profileId: null,
   createdAt: "",
   updatedAt: "",
 };
