@@ -84,11 +84,22 @@ export const RESUME_TYP = `${COMMON}
  * One entry: its heading lines, then bullets, kept together on one page. Each line is (left, right).
  * The date goes on the right of the first line, or in a column of its own when st.dates is "left".
  */
+// Your skills and numbers in bold inside bullets, when Resume design turns it on (d.bold is the pattern).
+// A number's match starts with the character before it (the pattern checks it isn't part of a word): that one stays plain.
+#let bolded(body) = if d.bold == none { body } else {
+  show regex(d.bold): it => {
+    let t = it.text
+    let lead = t.clusters().first()
+    let rest = t.slice(lead.len())
+    if lead.match(regex("[\\\\w$]")) == none and rest.match(regex("^[\\\\d$]")) != none { lead; strong(rest) } else { strong(t) }
+  }
+  body
+}
 #let entry(date, lines, bullets: ()) = block(breakable: false, {
   let lines = lines.filter(l => l != none)
   if st.dates == "right" and date != none and lines.len() > 0 { lines.at(0) = (lines.at(0).at(0), date) }
   let parts = lines.map(((l, r)) => row(l, r)).filter(r => r != none)
-  if bullets.len() > 0 { parts.push(list(..bullets)) }
+  if bullets.len() > 0 { parts.push(bolded(list(..bullets))) }
   let body = stack(spacing: sp.rows, ..parts)
   if st.dates == "left" {
     grid(columns: (date-col, 1fr), column-gutter: 10pt, text(size: base * 0.95, if date != none { date }), body)

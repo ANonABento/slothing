@@ -399,6 +399,11 @@ function EntriesTab({ style, set }: { style: Style; set: <K extends keyof Style>
             <Check checked={style.linkIcons} onChange={(v) => set("linkIcons", v)}>Small link icon instead of the URL</Check>
           </div>
         </Row>
+        <Row label="Bold">
+          <div className="flex h-10 items-center">
+            <Check checked={style.boldTerms} onChange={(v) => set("boldTerms", v)}>Your skills and numbers, inside bullets</Check>
+          </div>
+        </Row>
       </div>
       <Check checked={style.groupRoles} onChange={(v) => set("groupRoles", v)}>
         Group back-to-back roles at the same company under one company line (for promotions)
