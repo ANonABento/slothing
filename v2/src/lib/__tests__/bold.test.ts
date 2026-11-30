@@ -16,6 +16,7 @@ describe("bold terms in bullets", () => {
   it("bolds skills as whole words, case as written, longest first", () => {
     expect(bolded(["React", "React Native", "Go", "C++", "C#", ".NET"], "Ported React Native and React apps to C++, C# and .NET; let's go")).toEqual(["React Native", "React", "C++", "C#", ".NET"]);
     expect(bolded(["Java"], "JavaScript, not Java")).toEqual(["Java"]);
+    expect(bolded(["C/C++", "HTML/CSS", "A/B testing"], "C/C++ and C++ code, HTML and CSS, A/B testing, A team")).toEqual(["C/C++", "C++", "HTML", "CSS", "A/B testing"]);
   });
 
   it("bolds numbers with their unit, but not digits inside a word", () => {

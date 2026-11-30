@@ -42,7 +42,9 @@ export function resolveStyle(style: ResumeStyle): ResolvedStyle {
 export function boldPattern(terms: string[]): string {
   const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const word = (t: string) => `${/^\w/.test(t) ? "\\b" : ""}${esc(t)}${/\w$/.test(t) ? "\\b" : ""}`;
-  const unique = [...new Set(terms.map((t) => t.trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
+  // "C/C++" is also "C++", "HTML/CSS" also "HTML" and "CSS"; a one-letter part ("C", the "A" of "A/B testing") would bold too much.
+  const parts = terms.flatMap((t) => [t, ...(t.includes("/") ? t.split("/").filter((p) => p.trim().length > 1) : [])]);
+  const unique = [...new Set(parts.map((t) => t.trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
   const number = String.raw`(?:^|[^\w.])\$?\d(?:[\d,]*\d)?(?:\.\d+)?(?:%|[xX×]\b|[kKMB]\b|\+|\b)`;
   return [...unique.map(word), number].join("|");
 }
