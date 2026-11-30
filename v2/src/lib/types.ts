@@ -353,6 +353,8 @@ export const ResumeStyle = z.preprocess(upgradeStyle, z.object({
   bullet: z.enum(Object.keys(BULLETS) as [keyof typeof BULLETS, ...(keyof typeof BULLETS)[]]).default("dot"),
   /** A small link icon instead of the URL written out. */
   linkIcons: z.boolean().default(false),
+  /** Bold your skills (and projects' tech) and numbers where they appear in bullets. */
+  boldTerms: z.boolean().default(false),
 }));
 export type ResumeStyle = z.infer<typeof ResumeStyle>;
 const DEFAULT_STYLE = ResumeStyle.parse({});
@@ -479,6 +481,8 @@ export interface ResolvedResume {
   extras: { title: string; entries: { title: string; org: string; location: string; start: string; end: string; url: string; bullets: string[] }[] }[];
   education: Omit<Education, "id">[];
   skills: { category: string; items: string[] }[];
+  /** A pattern (Typst regex) for what's bolded inside bullets; null when nothing is. */
+  bold: string | null;
 }
 
 export interface ResolvedLetter {

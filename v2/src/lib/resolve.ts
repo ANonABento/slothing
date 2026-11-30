@@ -33,6 +33,22 @@ export function resolveStyle(style: ResumeStyle): ResolvedStyle {
   return { ...style, font, headingFont: style.headingFont === "same" ? font : FONTS[style.headingFont].family, bullet: BULLETS[style.bullet] };
 }
 
+/**
+ * A Typst (Rust) regex for what's bolded inside bullets: these terms as whole words, case as written,
+ * longest first so "React Native" wins over "React"; and numbers (12, 1,300, 3.5x, 40%, $2M, 100+),
+ * but not digits inside a word ("Wan2.1", "3D"). Rust regex can't look behind, so a number's match
+ * starts with the character before it (or the start); the template prints that one plain (see bolded).
+ */
+export function boldPattern(terms: string[]): string {
+  const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const word = (t: string) => `${/^\w/.test(t) ? "\\b" : ""}${esc(t)}${/\w$/.test(t) ? "\\b" : ""}`;
+  // "C/C++" is also "C++", "HTML/CSS" also "HTML" and "CSS"; a one-letter part ("C", the "A" of "A/B testing") would bold too much.
+  const parts = terms.flatMap((t) => [t, ...(t.includes("/") ? t.split("/").filter((p) => p.trim().length > 1) : [])]);
+  const unique = [...new Set(parts.map((t) => t.trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
+  const number = String.raw`(?:^|[^\w.])\$?\d(?:[\d,]*\d)?(?:\.\d+)?(?:%|[xX×]\b|[kKMB]\b|\+|\b)`;
+  return [...unique.map(word), number].join("|");
+}
+
 /** Join a tailored resume back onto the profile. Identity fields always come from the profile. */
 export function resolveResume(profile: Profile, doc: TailoredResume, layout: ResumeLayout = DEFAULTS.resume): ResolvedResume {
   const byId = <T extends { id: string }>(list: T[]) => new Map(list.map((x) => [x.id, x]));
@@ -74,6 +90,7 @@ export function resolveResume(profile: Profile, doc: TailoredResume, layout: Res
       });
       return entries.length ? [{ title: section.title, entries }] : [];
     }),
+    bold: layout.style.boldTerms ? boldPattern([...profile.skills.flatMap((s) => s.items), ...profile.projects.flatMap((p) => p.tech)]) : null,
   };
 }
 
